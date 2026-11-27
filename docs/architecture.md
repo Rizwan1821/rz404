@@ -1,0 +1,2 @@
+# Local trust boundary
+Mailbox enrollment binds a local single-user store. The terminal's OS account governs subsequent use. A challenge code exists only during enrollment. The owner reads and corrects their own profile, then submits a fresh text excerpt to the same alias. The database stores indicator transitions instead of source text. Notification observations are separate from confirmed profile changes. The graphical ledger reads the same report as JSON export. An optional catalogue adapter queries public breach metadata by incident name.
