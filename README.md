@@ -1,6 +1,8 @@
 # RZ404
 Record a privacy issue on your own profile, take an action, then check the same profile excerpt again. A local ledger keeps signal changes and owner-reported notices without storing the original profile, telephone number or readable mailbox.
-![Desktop privacy ledger with synthetic data](screenshots/ledger.png)
+![Desktop ledger showing a mailbox signal in the first synthetic excerpt and its absence in the second](screenshots/ledger.png)
+
+The window shows the same comparison as the `status` command, with a history for a profile alias. A second scan saves a new observation and records the signal change.
 ### Try the fixture-only workspace
 ```sh
 python3 -m privacy --db runtime/demo.db demo
