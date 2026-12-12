@@ -21,8 +21,15 @@ def incident_name(value):
     return value
 class Ledger:
     def __init__(self,filename,clock=time.time):
-        path=Path(filename);path.parent.mkdir(parents=True,exist_ok=True)
+        path=Path(filename);path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError("Choose a regular ledger file.")
         self.db=sqlite3.connect(path,timeout=5);self.db.row_factory=sqlite3.Row;self.clock=clock
+        tables = {row[0] for row in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (0, 1) or (tables and tables != {"owner", "snapshots", "notices", "cooldown"}):
+            self.db.close()
+            raise ValueError("Unrecognized database. Use a separate ledger file.")
         self.db.executescript((Path(__file__).resolve().parents[1]/"schema.sql").read_text())
     @contextmanager
     def write(self):
@@ -97,6 +104,45 @@ class Ledger:
         return dict(mode=owner["mode"],profiles=profiles,notices=notices,actions=ACTIONS,
                     attribution="Public catalogue metadata, when requested: Have I Been Pwned https://haveibeenpwned.com/ · CC BY 4.0",
                     scope="Cleared means absent from the next supplied excerpt. Owner-reported notices do not establish personal exposure.")
+    def prune(self, days, *, apply=False, include_closed=False):
+        """Remove only data strictly older than the cutoff. No implicit scheduler."""
+        if type(days) is not int or not 1 <= days <= 3650:
+            raise ValueError("Choose a retention window from 1 to 3650 days.")
+        with self.write():
+            self.owner()
+            cutoff = int(self.clock()) - days * 86400
+            snapshots = self.db.execute(
+                "SELECT count(*) FROM snapshots WHERE at < ?", (cutoff,)
+            ).fetchone()[0]
+            closed = 0
+            if include_closed:
+                closed = self.db.execute(
+                    "SELECT count(*) FROM notices WHERE at < ? AND state='action taken'", (cutoff,)
+                ).fetchone()[0]
+            if apply:
+                self.db.execute("DELETE FROM snapshots WHERE at < ?", (cutoff,))
+                if include_closed:
+                    self.db.execute("DELETE FROM notices WHERE at < ? AND state='action taken'", (cutoff,))
+            return dict(cutoff=cutoff, applied=apply, snapshots=snapshots, completed_notices=closed)
+
+    def summary(self):
+        """Count only the latest observation per alias. Do not copy profile labels."""
+        with self.db:
+            self.db.execute("BEGIN")
+            owner = self.owner()
+            counts = {"mailbox": 0, "phone": 0}
+            total = 0
+            for row in self.db.execute(
+                "SELECT signals FROM snapshots WHERE id IN (SELECT max(id) FROM snapshots GROUP BY alias)"
+            ):
+                total += 1
+                flags = json.loads(row[0])
+                for key in counts:
+                    counts[key] += int(flags.get(key) is True)
+            notices = self.db.execute("SELECT count(*) FROM notices WHERE state='open'").fetchone()[0]
+            return dict(mode=owner["mode"], profiles=total, latest_signals=counts, open_notices=notices,
+                        scope="Most recent excerpt per alias only. Missing signals do not prove removal online.")
+
     def erase(self):
         with self.write():
             for table in ("snapshots","notices","owner","cooldown"):
