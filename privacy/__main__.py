@@ -13,6 +13,14 @@ def main():
     act=s.add_parser("action");act.add_argument("incident");act.add_argument("state",choices=["open","action taken"])
     enrich=s.add_parser("catalogue");enrich.add_argument("incident");enrich.add_argument("--send-incident-name",required=True,action="store_true")
     out=s.add_parser("export");out.add_argument("filename",type=Path)
+    out.add_argument("--summary",action="store_true",help="Export only counts without aliases or incident names")
+    prune=s.add_parser("prune",help="Preview or apply time-based retention")
+    prune.add_argument("--days",type=int,required=True)
+    prune.add_argument("--include-completed-notices",action="store_true")
+    prune.add_argument("--apply",action="store_true",help="Permanently delete matching local rows")
+    metadata=s.add_parser("metadata",help="Check an Office file locally without extracting it")
+    metadata.add_argument("file",type=Path)
+    metadata.add_argument("--my-document",action="store_true",required=True)
     args=p.parse_args();ledger=None
     try:
         os.umask(0o077);ledger=Ledger(args.db)
@@ -30,6 +38,13 @@ def main():
             report=ledger.report();name=incident_name(args.incident)
             if not any(n["incident"]==name for n in report["notices"]):raise ValueError("Record your own notice first.")
             ledger.update(name,classes=catalogue(name));print("Source: Have I Been Pwned · https://haveibeenpwned.com/")
+        elif args.cmd=="metadata":
+            from .metadata import inspect_parts
+            ledger.owner()
+            print(json.dumps(inspect_parts(args.file)))
+        elif args.cmd=="prune":
+            print(json.dumps(ledger.prune(args.days, apply=args.apply,
+                                         include_closed=args.include_completed_notices)))
         elif args.cmd=="erase":
             if input("Delete this local ledger? Type ERASE: ")!="ERASE":raise ValueError("Cancelled.")
             ledger.erase();print("Local records erased. Copies and exports are separate.")
@@ -37,7 +52,8 @@ def main():
             from .desktop import show
             show(ledger.report())
         else:
-            report=ledger.report();body=json.dumps(report,indent=2,ensure_ascii=False)
+            report=ledger.summary() if args.cmd=="export" and args.summary else ledger.report()
+            body=json.dumps(report,indent=2,ensure_ascii=False)
             if args.cmd=="status":print(body)
             else:
                 with args.filename.open("x",encoding="utf-8") as f:f.write(body)
