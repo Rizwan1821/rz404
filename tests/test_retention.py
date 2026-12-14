@@ -21,6 +21,32 @@ class Retention(unittest.TestCase):
         self.ledger = Ledger(self.path, lambda: self.now)
         self.addCleanup(self.ledger.db.close)
 
+    def test_report_uses_one_snapshot_during_retention(self):
+        # WAL lets an independent writer finish while the report is reading.
+        self.ledger.db.execute("PRAGMA journal_mode=WAL")
+        self.ledger.demo()
+        self.ledger.update("SyntheticNotice", state="action taken")
+        self.now += 86401
+        other = Ledger(self.path, lambda: self.now)
+        self.addCleanup(other.db.close)
+        applied = []
+
+        def before_statement(sql):
+            if "FROM notices" in sql and not applied:
+                applied.append(other.prune(1, apply=True, include_closed=True))
+
+        self.ledger.db.set_trace_callback(before_statement)
+        try:
+            report = self.ledger.report()
+        finally:
+            self.ledger.db.set_trace_callback(None)
+        self.assertEqual(len(applied), 1)
+        self.assertEqual(len(report["profiles"]["student-bio"]), 2)
+        self.assertEqual(len(report["notices"]), 1)
+        self.assertFalse(self.ledger.db.in_transaction)
+        self.assertEqual(self.ledger.report()["notices"], [])
+        self.assertEqual(self.ledger.report()["profiles"], {})
+
     def test_age_boundary_and_consent(self):
         for days in (0, 3651, True, 1.2):
             self.assertRaises(ValueError, self.ledger.prune, days)

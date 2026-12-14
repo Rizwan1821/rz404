@@ -94,6 +94,12 @@ class Ledger:
                 cur=self.db.execute("UPDATE notices SET classes=?,source='owner reported + HIBP public catalogue' WHERE incident=?",(json.dumps(classes),name))
             if cur.rowcount!=1:raise ValueError("Record your own notice first.")
     def report(self):
+        # Keep snapshots and notices on the same side of a concurrent prune.
+        with self.db:
+            self.db.execute("BEGIN")
+            return self._read_report()
+
+    def _read_report(self):
         owner=self.owner();profiles={}
         for row in self.db.execute("SELECT id,alias,at,signals FROM snapshots ORDER BY id"):
             events=profiles.setdefault(row["alias"],[]);signals=json.loads(row["signals"]);before=events[-1]["signals"] if events else {}
